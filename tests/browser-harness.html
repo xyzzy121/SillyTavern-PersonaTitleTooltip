@@ -176,6 +176,22 @@
         check('leaving a focused title keeps its keyboard tooltip open', isOpen());
         target.blur();
         check('leaving keyboard focus dismisses the tooltip', !isOpen());
+        target.focus({ preventScroll: true });
+        pointer(target, 'pointerover');
+        await wait(170);
+        target.blur();
+        check('leaving keyboard focus while still hovering the title keeps it readable', isOpen());
+        pointer(target, 'pointerout', { relatedTarget: outside });
+        await wait(230);
+        check('the tooltip closes after both keyboard and mouse leave', !isOpen());
+        pointer(target, 'pointerover');
+        await wait(170);
+        target.focus({ preventScroll: true });
+        target.blur();
+        check('tabbing through an already hovered title preserves its tooltip', isOpen());
+        pointer(target, 'pointerout', { relatedTarget: outside });
+        await wait(230);
+        check('leaving the already hovered title still closes it', !isOpen());
         target.removeAttribute('tabindex');
 
         pointer(target, 'pointerdown', { pointerType: 'touch', pointerId: 9 });
@@ -317,6 +333,40 @@
         pointer(dynamic, 'pointerout', { relatedTarget: outside });
         await wait(230);
         check('leaving the second title returns to the keyboard focus', isOpen() && tooltip().textContent === target.textContent);
+
+        pointer(dynamic, 'pointerover');
+        await wait(170);
+        dynamic.remove();
+        await wait(60);
+        const focusedTitleVisible = () => isOpen() && tooltip().textContent === target.textContent
+            && target.getAttribute('aria-describedby')?.includes(tooltip().id);
+        check('removing a hovered card returns to the focused title', focusedTitleVisible());
+        card.after(dynamic);
+
+        const third = dynamic.cloneNode(true);
+        third.id = 'third';
+        third.textContent = 'Third title';
+        dynamic.after(third);
+        pointer(dynamic, 'pointerover');
+        await wait(170);
+        pointer(dynamic, 'pointerout', { relatedTarget: outside });
+        await wait(120);
+        pointer(third, 'pointerover');
+        await wait(85);
+        pointer(third, 'pointerout', { relatedTarget: outside });
+        await wait(140);
+        check('briefly crossing a third title still restores keyboard focus', focusedTitleVisible());
+        pointer(dynamic, 'pointerover');
+        await wait(170);
+        pointer(dynamic, 'pointerout', { relatedTarget: outside });
+        await wait(120);
+        pointer(third, 'pointerover');
+        await wait(170);
+        check('restoring focus preserves a pending hover on another title',
+            isOpen() && tooltip().textContent === third.textContent);
+        third.remove();
+        await wait(60);
+
         pointer(tooltip(), 'pointerenter', { relatedTarget: target });
         target.blur();
         check('a pointer reading the tooltip keeps it open after blur', isOpen());

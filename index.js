@@ -161,11 +161,7 @@ function createController() {
         hoverExitTimer = window.setTimeout(() => {
             hoverExitTimer = null;
             if (!tooltipHovered && activeTarget === target && activeMode === MODE.HOVER) {
-                if (!hoverCandidate && focusedTarget?.contains(document.activeElement)) {
-                    showTooltip(focusedTarget, MODE.FOCUS);
-                } else {
-                    hideTooltip();
-                }
+                hideOrRestoreFocus();
             }
         }, HOVER_EXIT_DELAY_MS);
     }
@@ -233,6 +229,17 @@ function createController() {
         }
     }
 
+    function hideOrRestoreFocus() {
+        // Removing a hovered card can end a hover without pointerout.
+        // Keep any new hover delay running while restoring keyboard focus.
+        if (activeMode === MODE.HOVER && focusedTarget !== activeTarget
+            && focusedTarget?.contains(document.activeElement) && tooltip.isConnected) {
+            showTooltip(focusedTarget, MODE.FOCUS);
+        } else {
+            hideTooltip();
+        }
+    }
+
     function dismissTooltip() {
         focusedTarget = null;
         clearHoverTimer();
@@ -251,7 +258,7 @@ function createController() {
 
         const targetRect = activeTarget && getTargetRect(activeTarget);
         if (!targetRect || tooltip.hidden || !tooltip.isConnected) {
-            hideTooltip();
+            hideOrRestoreFocus();
             return;
         }
 
@@ -264,7 +271,7 @@ function createController() {
         const viewportBottom = viewportTop + viewportHeight;
         if (targetRect.right <= viewportLeft || targetRect.left >= viewportRight
             || targetRect.bottom <= viewportTop || targetRect.top >= viewportBottom) {
-            hideTooltip();
+            hideOrRestoreFocus();
             return;
         }
         const spaceAbove = targetRect.top - viewportTop;
@@ -349,14 +356,15 @@ function createController() {
      * @param {string} mode
      */
     function showTooltip(target, mode) {
-        clearHoverTimer();
-        clearHoverExitTimer();
         const fullText = getFullText(target);
         if (!fullText || !getTargetRect(target)) {
-            hideTooltip();
+            if (mode !== MODE.HOVER) {
+                hideTooltip();
+            }
             return false;
         }
 
+        clearHoverExitTimer();
         if (activeTarget !== target) {
             if (activeTarget && ownsDescription) {
                 removeAriaDescription(activeTarget);
@@ -392,6 +400,9 @@ function createController() {
         clearHoverTimer();
         if (activeTarget === target) {
             clearHoverExitTimer();
+            if (activeMode === MODE.FOCUS) {
+                activeMode = MODE.HOVER;
+            }
             return;
         }
 
@@ -425,6 +436,10 @@ function createController() {
             clearHoverTimer();
         }
         if (activeTarget === target && activeMode === MODE.HOVER) {
+            if (focusedTarget === target) {
+                activeMode = MODE.FOCUS;
+                return;
+            }
             const nextIsTooltip = next instanceof Node && tooltip.contains(next);
             if (!nextIsTooltip) {
                 scheduleHoverExit(target);
@@ -473,7 +488,10 @@ function createController() {
         // Clicks and taps can also focus a title. Let the pointer handlers
         // decide when to open and dismiss the tooltip in that case.
         if (target && event.target instanceof Element && event.target.matches(':focus-visible')) {
-            if (showTooltip(target, MODE.FOCUS)) {
+            clearHoverTimer();
+            const alreadyHovered = activeTarget === target && activeMode === MODE.HOVER
+                && hoverExitTimer === null && !tooltipHovered;
+            if (alreadyHovered || showTooltip(target, MODE.FOCUS)) {
                 focusedTarget = target;
             }
         }
@@ -555,6 +573,7 @@ function createController() {
             }
 
             state.timer = null;
+            clearHoverTimer();
             if (!showTooltip(target, MODE.LONG_PRESS)) {
                 cancelPress();
                 return;
@@ -668,7 +687,7 @@ function createController() {
             focusedTarget = null;
         }
         if (activeTarget && scroller.contains(activeTarget)) {
-            hideTooltip();
+            hideOrRestoreFocus();
         }
     }
 
@@ -685,7 +704,7 @@ function createController() {
         }
         const currentText = getFullText(activeTarget);
         if (!currentText || !activeTarget.isConnected || !activeTarget.matches(TARGET_SELECTOR) || !tooltip.isConnected) {
-            hideTooltip();
+            hideOrRestoreFocus();
             return;
         }
         if (tooltip.textContent !== currentText) {
