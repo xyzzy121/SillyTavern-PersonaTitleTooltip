@@ -116,9 +116,12 @@
 
         const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
         const titleStyle = () => getComputedStyle(target);
-        check('activation applies the title interaction style', isTouch
+        const hasInteractionStyle = () => isTouch
             ? titleStyle().userSelect === 'none'
-            : titleStyle().cursor === 'help');
+            : titleStyle().cursor === 'help';
+        check('activation applies the title interaction style', hasInteractionStyle());
+        tooltip().remove();
+        check('removing an idle tooltip leaves the interaction style active', hasInteractionStyle());
 
         pointer(target, 'pointerover', { pointerType: 'mouse' });
         await wait(170);
@@ -519,6 +522,7 @@
         tooltip().remove();
         await wait(30);
         check('removing the tooltip restores the title description', target.getAttribute('aria-describedby') === 'existing-description');
+        check('removing an open tooltip preserves the interaction style for the next title', hasInteractionStyle());
         pointer(target, 'pointerover');
         await wait(170);
         check('a subsequent hover restores a removed tooltip', isOpen());
@@ -588,17 +592,25 @@
         await wait(170);
         check('the tooltip works outside the dialog again', isOpen() && tooltip().textContent === target.textContent);
 
+        const previous = globalThis[Symbol.for('sillytavern.additional-info-tooltip.instance')];
         onActivate();
+        previous.destroy();
         target = document.querySelector('#target');
         check('re-activation remains idempotent', document.querySelectorAll('#ait-full-text-tooltip').length === 1);
+        check('late cleanup of an older instance preserves the current title styles', hasInteractionStyle());
 
         pointer(target, 'pointerover');
         await wait(170);
         check('re-activated tooltip opens', isOpen());
+        const unrelated = document.createElement('div');
+        unrelated.className = 'ait-tooltip';
+        unrelated.hidden = true;
+        document.body.append(unrelated);
         onDisable();
         check('disable hook removes the tooltip', document.querySelector('#ait-full-text-tooltip') === null);
         check('disable hook restores aria-describedby', target.getAttribute('aria-describedby') === 'existing-description');
         check('disable releases the title cursor and touch selection', titleStyle().cursor !== 'help' && titleStyle().userSelect !== 'none');
+        unrelated.remove();
 
         onActivate();
         pointer(target, 'pointerdown', touch);

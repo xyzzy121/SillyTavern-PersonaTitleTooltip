@@ -68,7 +68,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-    body:has(.ait-tooltip) small.ch_additional_info:not(:empty) {
+    html[data-ait-tooltips] small.ch_additional_info:not(:empty) {
         cursor: help;
     }
 }
@@ -76,7 +76,7 @@
 /* Prevent the native selection/callout from competing with the custom long
    press. The tooltip itself contains the complete, unmodified text. */
 @media (hover: none), (pointer: coarse) {
-    body:has(.ait-tooltip) small.ch_additional_info:not(:empty) {
+    html[data-ait-tooltips] small.ch_additional_info:not(:empty) {
         -webkit-touch-callout: none;
         -webkit-user-select: none;
         user-select: none;

@@ -105,6 +105,9 @@ function createController() {
     tooltip.setAttribute('role', 'tooltip');
     tooltip.hidden = true;
     document.body.append(tooltip);
+    // Dialogs can replace their children, including the shared tooltip.
+    // Keep the title styles active independently of where it is mounted.
+    document.documentElement.setAttribute('data-ait-tooltips', '');
 
     /** @type {HTMLElement | null} */
     let activeTarget = null;
@@ -836,6 +839,7 @@ function createController() {
             tooltip.remove();
 
             if (registry[INSTANCE_KEY] === api) {
+                document.documentElement.removeAttribute('data-ait-tooltips');
                 delete registry[INSTANCE_KEY];
             }
         },
