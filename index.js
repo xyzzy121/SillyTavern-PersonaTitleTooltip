@@ -439,6 +439,15 @@ function createController() {
         }
     }
 
+    /** @param {Event} event */
+    function onTooltipPress(event) {
+        // The tooltip lives under body. SillyTavern would otherwise treat
+        // scrolling or selecting its text as a press outside the drawer.
+        if (activeTarget?.closest('.openDrawer')) {
+            event.stopPropagation();
+        }
+    }
+
     /** @param {FocusEvent} event */
     function onFocusIn(event) {
         const target = getTarget(event.target);
@@ -675,6 +684,8 @@ function createController() {
     document.addEventListener('scroll', onScroll, { capture: true, passive: true, signal });
     tooltip.addEventListener('pointerenter', onTooltipPointerEnter, { signal });
     tooltip.addEventListener('pointerleave', onTooltipPointerLeave, { signal });
+    tooltip.addEventListener('touchstart', onTooltipPress, { passive: true, signal });
+    tooltip.addEventListener('mousedown', onTooltipPress, { signal });
     window.addEventListener('resize', onViewportChange, { passive: true, signal });
     window.addEventListener('blur', dismissTooltip, { signal });
     window.addEventListener('pagehide', dismissTooltip, { signal });

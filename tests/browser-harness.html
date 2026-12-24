@@ -113,6 +113,12 @@
         onActivate();
         check('activation creates exactly one tooltip', document.querySelectorAll('#ait-full-text-tooltip').length === 1);
 
+        const isTouch = matchMedia('(hover: none), (pointer: coarse)').matches;
+        const titleStyle = () => getComputedStyle(target);
+        check('activation applies the title interaction style', isTouch
+            ? titleStyle().userSelect === 'none'
+            : titleStyle().cursor === 'help');
+
         pointer(target, 'pointerover', { pointerType: 'mouse' });
         await wait(170);
         check('mouse hover opens the tooltip', isOpen());
@@ -127,6 +133,22 @@
         pointer(tooltip(), 'pointerenter', { pointerType: 'mouse', relatedTarget: target });
         await wait(220);
         check('pointer can move onto the tooltip without closing it', isOpen());
+        // SillyTavern listens on html for presses outside an open drawer.
+        card.classList.add('openDrawer');
+        for (const type of ['touchstart', 'mousedown']) {
+            let outsidePresses = 0;
+            const onPress = event => {
+                if (!event.target.closest('.openDrawer')) outsidePresses++;
+            };
+            document.documentElement.addEventListener(type, onPress);
+            const allowed = tooltip().dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+            check(`${type} in the tooltip permits native interaction and keeps the drawer open`, allowed && outsidePresses === 0);
+            outsidePresses = 0;
+            outside.dispatchEvent(new Event(type, { bubbles: true }));
+            check(`outside ${type} still reaches SillyTavern`, outsidePresses === 1);
+            document.documentElement.removeEventListener(type, onPress);
+        }
+        card.classList.remove('openDrawer');
         pointer(tooltip(), 'pointerleave', { pointerType: 'mouse', relatedTarget: outside });
         await wait(220);
         check('leaving both target and tooltip closes it', !isOpen());
@@ -347,9 +369,21 @@
         target = document.querySelector('#target');
         check('re-activation remains idempotent', document.querySelectorAll('#ait-full-text-tooltip').length === 1);
 
+        pointer(target, 'pointerover');
+        await wait(170);
+        check('re-activated tooltip opens', isOpen());
         onDisable();
         check('disable hook removes the tooltip', document.querySelector('#ait-full-text-tooltip') === null);
         check('disable hook restores aria-describedby', target.getAttribute('aria-describedby') === 'existing-description');
+        check('disable releases the title cursor and touch selection', titleStyle().cursor !== 'help' && titleStyle().userSelect !== 'none');
+
+        onActivate();
+        pointer(target, 'pointerdown', touch);
+        onDisable();
+        onActivate();
+        await wait(610);
+        check('a pending hold cannot survive disabling and reactivating', !isOpen() && !click(target).defaultPrevented);
+        onDisable();
 
         summary.dataset.status = failed === 0 ? 'pass' : 'fail';
         summary.textContent = `${passed} passed, ${failed} failed`;
