@@ -75,6 +75,7 @@
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         const tooltip = () => document.querySelector('#ait-full-text-tooltip');
         const isOpen = () => Boolean(tooltip() && !tooltip().hidden);
+        const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
 
         function pointer(node, type, options = {}) {
             const event = new PointerEvent(type, {
@@ -130,10 +131,42 @@
         check('leaving both target and tooltip closes it', !isOpen());
         check('extension removes only its aria-describedby token', target.getAttribute('aria-describedby') === 'existing-description');
 
+        for (const [name, interrupt] of [
+            ['Escape', escape],
+            ['scrolling', () => card.dispatchEvent(new Event('scroll'))],
+            ['window blur', () => window.dispatchEvent(new Event('blur'))],
+        ]) {
+            pointer(target, 'pointerover');
+            interrupt();
+            await wait(170);
+            check(`${name} cancels a pending hover`, !isOpen());
+            escape();
+        }
+
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        pointer(target, 'pointerover');
+        await wait(170);
+        pointer(target, 'pointerout', { relatedTarget: outside });
+        await wait(220);
+        check('leaving a focused title keeps its keyboard tooltip open', isOpen());
+        target.blur();
+        check('leaving keyboard focus dismisses the tooltip', !isOpen());
+        target.removeAttribute('tabindex');
+
+        pointer(target, 'pointerdown', { pointerType: 'touch', pointerId: 9 });
+        escape();
+        await wait(610);
+        check('Escape cancels a pending long press', !isOpen());
+        pointer(target, 'pointercancel', { pointerType: 'touch', pointerId: 9 });
+        onActivate();
+
+        pointer(target, 'pointerover');
         pointer(target, 'pointerdown', { pointerType: 'touch', pointerId: 2 });
         await wait(40);
         pointer(target, 'pointerup', { pointerType: 'touch', pointerId: 2 });
         click(target);
+        await wait(130);
         check('ordinary mobile tap keeps the original card click', cardClicks === 1);
         check('ordinary mobile tap does not open the tooltip', !isOpen());
 
@@ -161,10 +194,34 @@
         dynamic.id = 'dynamic-target';
         dynamic.className = 'ch_additional_info';
         dynamic.textContent = 'Dynamically inserted full text';
-        document.body.append(dynamic);
+        card.after(dynamic);
+        pointer(target, 'pointerover');
+        await wait(170);
+        pointer(target, 'pointerout', { relatedTarget: dynamic });
+        pointer(dynamic, 'pointerover', { relatedTarget: target });
+        pointer(dynamic, 'pointerout', { relatedTarget: outside });
+        await wait(230);
+        check('briefly crossing a second title does not strand the first tooltip', !isOpen());
+
+        pointer(target, 'pointerover');
+        await wait(170);
+        pointer(target, 'pointerout', { relatedTarget: outside });
+        await wait(100);
         pointer(dynamic, 'pointerover', { pointerType: 'mouse' });
         await wait(170);
         check('delegation covers dynamically inserted targets', isOpen() && tooltip().textContent === dynamic.textContent);
+
+        pointer(dynamic, 'pointerout', { relatedTarget: target });
+        pointer(target, 'pointerover', { relatedTarget: dynamic });
+        dynamic.remove();
+        await wait(170);
+        check('removing the previous title preserves the next hover', isOpen() && tooltip().textContent === target.textContent);
+        card.after(dynamic);
+        pointer(target, 'pointerout', { relatedTarget: dynamic });
+        pointer(dynamic, 'pointerover', { relatedTarget: target });
+        await wait(170);
+        check('hovering a new title transfers the description', isOpen() && tooltip().textContent === dynamic.textContent
+            && target.getAttribute('aria-describedby') === 'existing-description');
 
         dynamic.textContent = 'Updated while open';
         await wait(30);

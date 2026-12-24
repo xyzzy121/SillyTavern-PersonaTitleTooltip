@@ -197,7 +197,7 @@ function createController() {
     }
 
     function hideTooltip() {
-        clearHoverTimer();
+        // A different title may already be waiting to open as this one closes.
         clearHoverExitTimer();
         cancelPositionFrame();
         observer.disconnect();
@@ -214,6 +214,14 @@ function createController() {
         tooltip.removeAttribute('data-placement');
         tooltip.removeAttribute('data-visible');
         tooltip.textContent = '';
+    }
+
+    function dismissTooltip() {
+        clearHoverTimer();
+        cancelPress();
+        if (activeTarget) {
+            hideTooltip();
+        }
     }
 
     function positionTooltip() {
@@ -278,13 +286,13 @@ function createController() {
      * @param {string} mode
      */
     function showTooltip(target, mode) {
+        clearHoverTimer();
+        clearHoverExitTimer();
         const fullText = getFullText(target);
         if (!fullText) {
             hideTooltip();
             return;
         }
-
-        clearHoverTimer();
 
         if (activeTarget && activeTarget !== target) {
             removeAriaDescription(activeTarget);
@@ -317,22 +325,22 @@ function createController() {
             return;
         }
 
-        clearHoverExitTimer();
-
         const previous = event.relatedTarget;
         if (previous instanceof Node && target.contains(previous)) {
             return;
         }
 
-        if (activeTarget === target && activeMode === MODE.HOVER) {
+        clearHoverTimer();
+        if (activeTarget === target) {
+            clearHoverExitTimer();
             return;
         }
 
-        clearHoverTimer();
         hoverCandidate = target;
         hoverTimer = window.setTimeout(() => {
             hoverTimer = null;
-            if (hoverCandidate === target && target.isConnected) {
+            hoverCandidate = null;
+            if (target.isConnected) {
                 showTooltip(target, MODE.HOVER);
             }
         }, HOVER_DELAY_MS);
@@ -416,6 +424,10 @@ function createController() {
     function onPointerDown(event) {
         const target = getTarget(event.target);
         const isInsideTooltip = event.target instanceof Node && tooltip.contains(event.target);
+        const isTouchLike = event.pointerType === 'touch' || event.pointerType === 'pen';
+        if (isTouchLike) {
+            clearHoverTimer();
+        }
 
         if (activeMode === MODE.LONG_PRESS && activeTarget) {
             if (isInsideTooltip) {
@@ -439,7 +451,6 @@ function createController() {
             hideTooltip();
         }
 
-        const isTouchLike = event.pointerType === 'touch' || event.pointerType === 'pen';
         if (isTouchLike && (activeMode === MODE.HOVER || activeMode === MODE.FOCUS)) {
             hideTooltip();
         }
@@ -558,8 +569,8 @@ function createController() {
 
     /** @param {KeyboardEvent} event */
     function onKeyDown(event) {
-        if (event.key === 'Escape' && activeTarget) {
-            hideTooltip();
+        if (event.key === 'Escape') {
+            dismissTooltip();
         }
     }
 
@@ -569,10 +580,7 @@ function createController() {
             return;
         }
 
-        cancelPress();
-        if (activeTarget) {
-            hideTooltip();
-        }
+        dismissTooltip();
     }
 
     function onViewportChange() {
@@ -652,11 +660,8 @@ function createController() {
     const api = {
         destroy() {
             abortController.abort();
-            observer.disconnect();
-            resizeObserver?.disconnect();
-            cancelPress();
+            dismissTooltip();
             clearClickSuppression();
-            hideTooltip();
             tooltip.remove();
 
             if (globalThis[INSTANCE_KEY] === api) {
