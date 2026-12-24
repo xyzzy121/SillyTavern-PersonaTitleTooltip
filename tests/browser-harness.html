@@ -288,6 +288,61 @@
         await wait(30);
         check('removing the active target closes the tooltip', !isOpen());
 
+        pointer(target, 'pointerover');
+        outside.dispatchEvent(new Event('scroll'));
+        await wait(170);
+        check('scrolling an unrelated panel leaves pending hovers alone', isOpen());
+        const originalTop = tooltip().getBoundingClientRect().top;
+        card.style.transform = 'translateY(-20px)';
+        await wait(60);
+        check('moving the card repositions the open tooltip', isOpen() && tooltip().getBoundingClientRect().top !== originalTop);
+        outside.dispatchEvent(new Event('scroll'));
+        check('scrolling an unrelated panel keeps the tooltip visible', isOpen());
+        card.dispatchEvent(new Event('scroll'));
+        check('scrolling the containing panel closes the tooltip', !isOpen());
+        card.style.transform = '';
+
+        pointer(target, 'pointerover');
+        await wait(170);
+        card.style.visibility = 'hidden';
+        await wait(60);
+        check('hiding the card closes the tooltip and removes its description', !isOpen()
+            && target.getAttribute('aria-describedby') === 'existing-description');
+        card.style.visibility = '';
+
+        pointer(target, 'pointerover');
+        await wait(170);
+        const newList = document.createElement('div');
+        card.before(newList);
+        newList.append(card);
+        await wait(60);
+        check('moving the card into another list preserves the tooltip', isOpen());
+        newList.style.display = 'block';
+        newList.hidden = true;
+        await wait(60);
+        check('the tooltip follows the new list’s hidden state', !isOpen());
+        newList.replaceWith(card);
+
+        pointer(target, 'pointerover');
+        await wait(170);
+        tooltip().remove();
+        await wait(30);
+        check('removing the tooltip restores the title description', target.getAttribute('aria-describedby') === 'existing-description');
+        pointer(target, 'pointerover');
+        await wait(170);
+        check('a subsequent hover restores a removed tooltip', isOpen());
+        target.classList.remove('ch_additional_info');
+        await wait(60);
+        check('a repurposed title loses its tooltip', !isOpen());
+        target.classList.add('ch_additional_info');
+
+        pointer(target, 'pointerdown', touch);
+        card.style.display = 'none';
+        await wait(610);
+        const hiddenRelease = pointer(target, 'pointerup', touch);
+        check('a card hidden during a hold never opens a tooltip', !isOpen() && !hiddenRelease.defaultPrevented);
+        card.style.display = '';
+
         onActivate();
         target = document.querySelector('#target');
         check('re-activation remains idempotent', document.querySelectorAll('#ait-full-text-tooltip').length === 1);

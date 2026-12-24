@@ -53,6 +53,15 @@ function getFullText(target) {
     return target.textContent?.trim() ?? '';
 }
 
+/** @param {HTMLElement} target */
+function getTargetRect(target) {
+    if (!target.isConnected || !target.matches(TARGET_SELECTOR) || target.closest('[hidden]')) {
+        return null;
+    }
+    const rect = target.getBoundingClientRect();
+    return rect.width && rect.height && getComputedStyle(target).visibility === 'visible' ? rect : null;
+}
+
 /**
  * Add the tooltip to the target's accessible description without replacing
  * descriptions supplied by SillyTavern or another extension.
@@ -227,7 +236,8 @@ function createController() {
     function positionTooltip() {
         positionFrame = null;
 
-        if (!activeTarget || tooltip.hidden || !activeTarget.isConnected) {
+        const targetRect = activeTarget && getTargetRect(activeTarget);
+        if (!targetRect || tooltip.hidden || !tooltip.isConnected) {
             hideTooltip();
             return;
         }
@@ -239,7 +249,11 @@ function createController() {
         const viewportHeight = visualViewport?.height ?? window.innerHeight;
         const viewportRight = viewportLeft + viewportWidth;
         const viewportBottom = viewportTop + viewportHeight;
-        const targetRect = activeTarget.getBoundingClientRect();
+        if (targetRect.right <= viewportLeft || targetRect.left >= viewportRight
+            || targetRect.bottom <= viewportTop || targetRect.top >= viewportBottom) {
+            hideTooltip();
+            return;
+        }
         const spaceAbove = targetRect.top - viewportTop;
         const spaceBelow = viewportBottom - targetRect.bottom;
         // Limit long titles to the roomier side so the trigger remains usable.
@@ -294,6 +308,22 @@ function createController() {
         tooltip.scrollTop = 0;
     }
 
+    /** @param {HTMLElement} target */
+    function observeTarget(target) {
+        observer.disconnect();
+        resizeObserver?.disconnect();
+        // Watch the title and its path to the document, without observing
+        // every text edit and style change in unrelated panels such as chat.
+        const options = { childList: true, attributeFilter: ['class', 'style', 'hidden', 'open'] };
+        observer.observe(target, { ...options, subtree: true, characterData: true });
+        resizeObserver?.observe(target);
+        resizeObserver?.observe(tooltip);
+        for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+            observer.observe(parent, options);
+            resizeObserver?.observe(parent);
+        }
+    }
+
     /**
      * @param {HTMLElement} target
      * @param {string} mode
@@ -302,9 +332,9 @@ function createController() {
         clearHoverTimer();
         clearHoverExitTimer();
         const fullText = getFullText(target);
-        if (!fullText) {
+        if (!fullText || !getTargetRect(target)) {
             hideTooltip();
-            return;
+            return false;
         }
 
         if (activeTarget && activeTarget !== target) {
@@ -313,17 +343,15 @@ function createController() {
 
         activeTarget = target;
         activeMode = mode;
+        if (!tooltip.isConnected) {
+            document.body.append(tooltip);
+        }
         tooltip.hidden = false;
         setTooltipText(fullText);
         addAriaDescription(target);
-        observer.disconnect();
-        observer.observe(document.body, { childList: true, characterData: true, subtree: true });
-        resizeObserver?.disconnect();
-        resizeObserver?.observe(target);
-        if (target.parentElement) {
-            resizeObserver?.observe(target.parentElement);
-        }
+        observeTarget(target);
         queuePosition();
+        return true;
     }
 
     /** @param {PointerEvent} event */
@@ -484,13 +512,12 @@ function createController() {
             }
 
             state.timer = null;
-            if (!target.isConnected || !target.matches(TARGET_SELECTOR) || !getFullText(target)) {
+            if (!showTooltip(target, MODE.LONG_PRESS)) {
                 cancelPress();
                 return;
             }
             state.triggered = true;
             suppressNextClick(target);
-            showTooltip(target, MODE.LONG_PRESS);
         }, LONG_PRESS_DELAY_MS);
     }
 
@@ -585,11 +612,19 @@ function createController() {
 
     /** @param {Event} event */
     function onScroll(event) {
-        if (event.target instanceof Node && tooltip.contains(event.target)) {
+        const scroller = event.target;
+        if (!(scroller instanceof Node)) {
             return;
         }
-
-        dismissTooltip();
+        if (hoverCandidate && scroller.contains(hoverCandidate)) {
+            clearHoverTimer();
+        }
+        if (pressState && scroller.contains(pressState.target)) {
+            cancelPress();
+        }
+        if (activeTarget && scroller.contains(activeTarget)) {
+            hideTooltip();
+        }
     }
 
     function onViewportChange() {
@@ -602,40 +637,20 @@ function createController() {
         if (!activeTarget) {
             return;
         }
-        if (!activeTarget.isConnected) {
+        const currentText = getFullText(activeTarget);
+        if (!currentText || !activeTarget.isConnected || !activeTarget.matches(TARGET_SELECTOR) || !tooltip.isConnected) {
             hideTooltip();
             return;
         }
-
-        let targetChanged = false;
-        let layoutChanged = false;
-        for (const mutation of mutations) {
-            if (mutation.target instanceof Node && tooltip.contains(mutation.target)) {
-                continue;
-            }
-
-            const mutationInsideTarget = mutation.target === activeTarget
-                || (mutation.target instanceof Node && activeTarget.contains(mutation.target));
-            const mutationAroundTarget = mutation.type === 'childList'
-                && mutation.target instanceof Node
-                && mutation.target.contains(activeTarget);
-            targetChanged ||= mutationInsideTarget;
-            layoutChanged ||= mutationInsideTarget || mutationAroundTarget;
+        if (tooltip.textContent !== currentText) {
+            setTooltipText(currentText);
         }
 
-        if (targetChanged) {
-            const currentText = getFullText(activeTarget);
-            if (!currentText) {
-                hideTooltip();
-                return;
-            }
-            if (tooltip.textContent !== currentText) {
-                setTooltipText(currentText);
-            }
+        // Rebind when SillyTavern moves an existing card into a new list.
+        if (mutations.some(m => Array.from(m.removedNodes).some(node => node.contains(activeTarget)))) {
+            observeTarget(activeTarget);
         }
-        if (layoutChanged) {
-            queuePosition();
-        }
+        queuePosition();
     });
 
     const resizeObserver = typeof ResizeObserver === 'function'
@@ -661,8 +676,8 @@ function createController() {
     tooltip.addEventListener('pointerenter', onTooltipPointerEnter, { signal });
     tooltip.addEventListener('pointerleave', onTooltipPointerLeave, { signal });
     window.addEventListener('resize', onViewportChange, { passive: true, signal });
-    window.addEventListener('blur', onScroll, { passive: true, signal });
-    window.addEventListener('pagehide', onScroll, { passive: true, signal });
+    window.addEventListener('blur', dismissTooltip, { signal });
+    window.addEventListener('pagehide', dismissTooltip, { signal });
     window.visualViewport?.addEventListener('resize', onViewportChange, { passive: true, signal });
     window.visualViewport?.addEventListener('scroll', onViewportChange, { passive: true, signal });
 
