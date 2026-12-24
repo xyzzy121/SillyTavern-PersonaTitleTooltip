@@ -9,6 +9,8 @@
 const TARGET_SELECTOR = 'small.ch_additional_info';
 const TOOLTIP_ID = 'ait-full-text-tooltip';
 const INSTANCE_KEY = Symbol.for('sillytavern.additional-info-tooltip.instance');
+/** @type {typeof globalThis & { [INSTANCE_KEY]?: { destroy(): void } }} */
+const registry = globalThis;
 
 const HOVER_DELAY_MS = 120;
 const HOVER_EXIT_DELAY_MS = 180;
@@ -70,10 +72,12 @@ function getTargetRect(target) {
  */
 function addAriaDescription(target) {
     const ids = (target.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
-    if (!ids.includes(TOOLTIP_ID)) {
-        ids.push(TOOLTIP_ID);
-        target.setAttribute('aria-describedby', ids.join(' '));
+    if (ids.includes(TOOLTIP_ID)) {
+        return false;
     }
+    ids.push(TOOLTIP_ID);
+    target.setAttribute('aria-describedby', ids.join(' '));
+    return true;
 }
 
 /**
@@ -104,6 +108,9 @@ function createController() {
 
     /** @type {HTMLElement | null} */
     let activeTarget = null;
+    let ownsDescription = false;
+    /** @type {HTMLElement | null} */
+    let focusedTarget = null;
     /** @type {string | null} */
     let activeMode = null;
     /** @type {HTMLElement | null} */
@@ -159,7 +166,11 @@ function createController() {
         hoverExitTimer = window.setTimeout(() => {
             hoverExitTimer = null;
             if (!tooltipHovered && activeTarget === target && activeMode === MODE.HOVER) {
-                hideTooltip();
+                if (!hoverCandidate && focusedTarget?.contains(document.activeElement)) {
+                    showTooltip(focusedTarget, MODE.FOCUS);
+                } else {
+                    hideTooltip();
+                }
             }
         }, HOVER_EXIT_DELAY_MS);
     }
@@ -178,6 +189,7 @@ function createController() {
         pressState = null;
     }
 
+    /** @param {HTMLElement} target */
     function suppressNextClick(target) {
         if (suppressionTimer !== null) {
             window.clearTimeout(suppressionTimer);
@@ -212,10 +224,14 @@ function createController() {
         observer.disconnect();
         resizeObserver?.disconnect();
 
-        if (activeTarget) {
+        if (activeTarget && ownsDescription) {
             removeAriaDescription(activeTarget);
         }
 
+        ownsDescription = false;
+        if (focusedTarget === activeTarget) {
+            focusedTarget = null;
+        }
         activeTarget = null;
         activeMode = null;
         tooltipHovered = false;
@@ -226,6 +242,7 @@ function createController() {
     }
 
     function dismissTooltip() {
+        focusedTarget = null;
         clearHoverTimer();
         cancelPress();
         if (activeTarget) {
@@ -337,8 +354,11 @@ function createController() {
             return false;
         }
 
-        if (activeTarget && activeTarget !== target) {
-            removeAriaDescription(activeTarget);
+        if (activeTarget !== target) {
+            if (activeTarget && ownsDescription) {
+                removeAriaDescription(activeTarget);
+            }
+            ownsDescription = addAriaDescription(target);
         }
 
         activeTarget = target;
@@ -348,7 +368,6 @@ function createController() {
         }
         tooltip.hidden = false;
         setTooltipText(fullText);
-        addAriaDescription(target);
         observeTarget(target);
         queuePosition();
         return true;
@@ -451,21 +470,29 @@ function createController() {
     /** @param {FocusEvent} event */
     function onFocusIn(event) {
         const target = getTarget(event.target);
-        if (target) {
-            showTooltip(target, MODE.FOCUS);
+        // Clicks and taps can also focus a title. Let the pointer handlers
+        // decide when to open and dismiss the tooltip in that case.
+        if (target && event.target instanceof Element && event.target.matches(':focus-visible')) {
+            if (showTooltip(target, MODE.FOCUS)) {
+                focusedTarget = target;
+            }
         }
     }
 
     /** @param {FocusEvent} event */
     function onFocusOut(event) {
-        const target = getTarget(event.target);
-        if (!target || activeTarget !== target || activeMode !== MODE.FOCUS) {
+        const target = focusedTarget;
+        const next = event.relatedTarget;
+        if (!target || (next instanceof Node && target.contains(next))) {
             return;
         }
-
-        const next = event.relatedTarget;
-        if (!(next instanceof Node) || !target.contains(next)) {
-            hideTooltip();
+        focusedTarget = null;
+        if (activeTarget === target && activeMode === MODE.FOCUS) {
+            if (tooltipHovered) {
+                activeMode = MODE.HOVER;
+            } else {
+                hideTooltip();
+            }
         }
     }
 
@@ -501,6 +528,7 @@ function createController() {
             return;
         }
 
+        /** @type {PressState} */
         const state = {
             pointerId: event.pointerId,
             target,
@@ -631,6 +659,9 @@ function createController() {
         if (pressState && scroller.contains(pressState.target)) {
             cancelPress();
         }
+        if (focusedTarget && scroller.contains(focusedTarget)) {
+            focusedTarget = null;
+        }
         if (activeTarget && scroller.contains(activeTarget)) {
             hideTooltip();
         }
@@ -699,8 +730,8 @@ function createController() {
             clearClickSuppression();
             tooltip.remove();
 
-            if (globalThis[INSTANCE_KEY] === api) {
-                delete globalThis[INSTANCE_KEY];
+            if (registry[INSTANCE_KEY] === api) {
+                delete registry[INSTANCE_KEY];
             }
         },
     };
@@ -712,8 +743,8 @@ function createController() {
  * SillyTavern extension activation hook.
  */
 export function onActivate() {
-    globalThis[INSTANCE_KEY]?.destroy?.();
-    globalThis[INSTANCE_KEY] = createController();
+    registry[INSTANCE_KEY]?.destroy?.();
+    registry[INSTANCE_KEY] = createController();
     console.info('[Additional Info Tooltips] Ready.');
 }
 
@@ -721,5 +752,5 @@ export function onActivate() {
  * SillyTavern extension disable hook.
  */
 export function onDisable() {
-    globalThis[INSTANCE_KEY]?.destroy?.();
+    registry[INSTANCE_KEY]?.destroy?.();
 }

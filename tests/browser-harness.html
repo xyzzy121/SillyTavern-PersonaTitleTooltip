@@ -256,6 +256,30 @@
         dynamic.className = 'ch_additional_info';
         dynamic.textContent = 'Dynamically inserted full text';
         card.after(dynamic);
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        pointer(dynamic, 'pointerover');
+        await wait(170);
+        check('hover can temporarily show another title', isOpen() && tooltip().textContent === dynamic.textContent);
+        pointer(dynamic, 'pointerout', { relatedTarget: outside });
+        await wait(230);
+        check('leaving the second title returns to the keyboard focus', isOpen() && tooltip().textContent === target.textContent);
+        pointer(tooltip(), 'pointerenter', { relatedTarget: target });
+        target.blur();
+        check('a pointer reading the tooltip keeps it open after blur', isOpen());
+        pointer(tooltip(), 'pointerleave', { relatedTarget: outside });
+        await wait(230);
+        check('leaving a tooltip after blur closes it', !isOpen());
+        target.removeAttribute('tabindex');
+
+        const previousDescription = 'existing-description ait-full-text-tooltip';
+        target.setAttribute('aria-describedby', previousDescription);
+        pointer(target, 'pointerover');
+        await wait(170);
+        escape();
+        check('dismissal preserves a description token it did not add', target.getAttribute('aria-describedby') === previousDescription);
+        target.setAttribute('aria-describedby', 'existing-description');
+
         pointer(target, 'pointerover');
         await wait(170);
         pointer(target, 'pointerout', { relatedTarget: dynamic });
