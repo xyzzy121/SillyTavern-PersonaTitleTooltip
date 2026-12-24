@@ -42,24 +42,26 @@
     opacity: 1;
 }
 
-.ait-tooltip::after {
-    position: absolute;
+/* Keep the arrow out of the scrollable text area so it cannot be clipped
+   or add a scrollbar to a single line of text. */
+.ait-tooltip[data-placement]::after {
+    position: fixed;
     left: var(--ait-arrow-x);
+    top: var(--ait-arrow-y);
+    pointer-events: none;
     width: 9px;
     height: 9px;
     border: solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
     background: var(--SmartThemeBlurTintColor, rgba(23, 23, 23, 0.97));
     content: '';
-    transform: translateX(-50%) rotate(45deg);
+    transform: translate(-50%, -50%) rotate(45deg);
 }
 
 .ait-tooltip[data-placement='above']::after {
-    bottom: -5px;
     border-width: 0 1px 1px 0;
 }
 
 .ait-tooltip[data-placement='below']::after {
-    top: -5px;
     border-width: 1px 0 0 1px;
 }
 

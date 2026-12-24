@@ -239,10 +239,15 @@ function createController() {
         const viewportHeight = visualViewport?.height ?? window.innerHeight;
         const viewportRight = viewportLeft + viewportWidth;
         const viewportBottom = viewportTop + viewportHeight;
-        tooltip.style.maxWidth = `min(32rem, ${Math.max(1, viewportWidth - (VIEWPORT_MARGIN_PX * 2))}px)`;
-        tooltip.style.maxHeight = `${Math.max(1, viewportHeight - (VIEWPORT_MARGIN_PX * 2))}px`;
-
         const targetRect = activeTarget.getBoundingClientRect();
+        const spaceAbove = targetRect.top - viewportTop;
+        const spaceBelow = viewportBottom - targetRect.bottom;
+        // Limit long titles to the roomier side so the trigger remains usable.
+        // Keep one readable line when zoom leaves very little room on either side.
+        const sideHeight = Math.max(spaceAbove, spaceBelow) - TARGET_GAP_PX - VIEWPORT_MARGIN_PX;
+        const maxHeight = Math.max(1, viewportHeight - (VIEWPORT_MARGIN_PX * 2));
+        tooltip.style.maxWidth = `min(32rem, ${Math.max(1, viewportWidth - (VIEWPORT_MARGIN_PX * 2))}px)`;
+        tooltip.style.maxHeight = `min(${maxHeight}px, max(3em, ${sideHeight}px))`;
         const tooltipRect = tooltip.getBoundingClientRect();
 
         const centeredLeft = targetRect.left + (targetRect.width / 2) - (tooltipRect.width / 2);
@@ -256,8 +261,6 @@ function createController() {
         const belowTop = targetRect.bottom + TARGET_GAP_PX;
         const fitsAbove = aboveTop >= viewportTop + VIEWPORT_MARGIN_PX;
         const fitsBelow = belowTop + tooltipRect.height <= viewportBottom - VIEWPORT_MARGIN_PX;
-        const spaceAbove = targetRect.top - viewportTop;
-        const spaceBelow = viewportBottom - targetRect.bottom;
         const placeAbove = fitsAbove || (!fitsBelow && spaceAbove >= spaceBelow);
         const placement = placeAbove ? 'above' : 'below';
         const preferredTop = placeAbove ? aboveTop : belowTop;
@@ -268,17 +271,27 @@ function createController() {
         );
 
         const targetCenter = targetRect.left + (targetRect.width / 2);
-        const arrowX = clamp(targetCenter - left, 12, tooltipRect.width - 12);
+        const arrowX = clamp(targetCenter, left + 12, left + tooltipRect.width - 12);
+        const arrowY = placeAbove ? top + tooltipRect.height : top;
 
         tooltip.style.left = `${Math.round(left)}px`;
         tooltip.style.top = `${Math.round(top)}px`;
         tooltip.style.setProperty('--ait-arrow-x', `${Math.round(arrowX)}px`);
+        tooltip.style.setProperty('--ait-arrow-y', `${Math.round(arrowY)}px`);
         tooltip.dataset.placement = placement;
+        tooltip.dataset.visible = 'true';
     }
 
     function queuePosition() {
-        cancelPositionFrame();
-        positionFrame = window.requestAnimationFrame(positionTooltip);
+        if (positionFrame === null) {
+            positionFrame = window.requestAnimationFrame(positionTooltip);
+        }
+    }
+
+    /** @param {string} text */
+    function setTooltipText(text) {
+        tooltip.textContent = text;
+        tooltip.scrollTop = 0;
     }
 
     /**
@@ -300,9 +313,8 @@ function createController() {
 
         activeTarget = target;
         activeMode = mode;
-        tooltip.textContent = fullText;
         tooltip.hidden = false;
-        tooltip.dataset.visible = 'true';
+        setTooltipText(fullText);
         addAriaDescription(target);
         observer.disconnect();
         observer.observe(document.body, { childList: true, characterData: true, subtree: true });
@@ -618,7 +630,7 @@ function createController() {
                 return;
             }
             if (tooltip.textContent !== currentText) {
-                tooltip.textContent = currentText;
+                setTooltipText(currentText);
             }
         }
         if (layoutChanged) {

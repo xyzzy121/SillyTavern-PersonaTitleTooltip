@@ -118,6 +118,7 @@
         check('mouse hover opens the tooltip', isOpen());
         check('tooltip uses exact textContent', tooltip().textContent === target.textContent.trim());
         check('tooltip content is not parsed as HTML', tooltip().querySelector('img') === null);
+        check('a short tooltip has no extra scroll range', tooltip().scrollHeight === tooltip().clientHeight);
         check('existing aria-describedby token is preserved', target.getAttribute('aria-describedby') === 'existing-description ait-full-text-tooltip');
 
         pointer(target, 'pointerout', { pointerType: 'mouse', relatedTarget: outside });
@@ -271,6 +272,17 @@
             'very long text is viewport-limited and scrollable',
             tooltip().scrollHeight > tooltip().clientHeight && getComputedStyle(tooltip()).pointerEvents === 'auto',
         );
+        const titleRect = dynamic.getBoundingClientRect();
+        const tipRect = tooltip().getBoundingClientRect();
+        check('a long tooltip leaves its title uncovered', tipRect.bottom <= titleRect.top || tipRect.top >= titleRect.bottom);
+        check('the entire tooltip stays inside the viewport', tipRect.top >= 0 && tipRect.left >= 0
+            && tipRect.right <= window.innerWidth && tipRect.bottom <= window.innerHeight);
+        tooltip().scrollTop = 100;
+        await wait(50);
+        check('scrolling the tooltip keeps it open', isOpen() && tooltip().scrollTop > 0);
+        dynamic.textContent = 'New title\n' + dynamic.textContent;
+        await wait(50);
+        check('a changed title starts at the first line', isOpen() && tooltip().scrollTop === 0);
 
         dynamic.remove();
         await wait(30);
