@@ -57,7 +57,7 @@ function getFullText(target) {
 
 /** @param {HTMLElement} target */
 function getTargetRect(target) {
-    if (!target.isConnected || !target.matches(TARGET_SELECTOR) || target.closest('[hidden]')) {
+    if (!target.isConnected || !target.matches(TARGET_SELECTOR) || target.closest('[hidden], dialog:not([open])')) {
         return null;
     }
     const rect = target.getBoundingClientRect();
@@ -239,6 +239,9 @@ function createController() {
         tooltip.removeAttribute('data-placement');
         tooltip.removeAttribute('data-visible');
         tooltip.textContent = '';
+        if (tooltip.parentElement && tooltip.parentElement !== document.body) {
+            document.body.append(tooltip);
+        }
     }
 
     function dismissTooltip() {
@@ -329,6 +332,13 @@ function createController() {
     function observeTarget(target) {
         observer.disconnect();
         resizeObserver?.disconnect();
+
+        // A modal dialog makes the rest of the document inert, regardless of z-index.
+        const container = target.closest('dialog[open]') ?? document.body;
+        if (tooltip.parentElement !== container) {
+            container.append(tooltip);
+        }
+
         // Watch the title and its path to the document, without observing
         // every text edit and style change in unrelated panels such as chat.
         const options = { childList: true, attributeFilter: ['class', 'style', 'hidden', 'open'] };
@@ -363,9 +373,6 @@ function createController() {
 
         activeTarget = target;
         activeMode = mode;
-        if (!tooltip.isConnected) {
-            document.body.append(tooltip);
-        }
         tooltip.hidden = false;
         setTooltipText(fullText);
         observeTarget(target);
@@ -460,7 +467,7 @@ function createController() {
 
     /** @param {Event} event */
     function onTooltipPress(event) {
-        // The tooltip lives under body. SillyTavern would otherwise treat
+        // The tooltip lives outside the drawer. SillyTavern would otherwise treat
         // scrolling or selecting its text as a press outside the drawer.
         if (activeTarget?.closest('.openDrawer')) {
             event.stopPropagation();
@@ -667,8 +674,9 @@ function createController() {
         }
     }
 
-    function onViewportChange() {
-        if (activeTarget) {
+    /** @param {Event} event */
+    function onLayoutChange(event) {
+        if (activeTarget && (!(event.target instanceof Element) || event.target.contains(activeTarget))) {
             queuePosition();
         }
     }
@@ -717,11 +725,15 @@ function createController() {
     tooltip.addEventListener('pointerleave', onTooltipPointerLeave, { signal });
     tooltip.addEventListener('touchstart', onTooltipPress, { passive: true, signal });
     tooltip.addEventListener('mousedown', onTooltipPress, { signal });
-    window.addEventListener('resize', onViewportChange, { passive: true, signal });
+    // Transforms can move a card without changing its observed size.
+    for (const type of ['transitionend', 'transitioncancel', 'animationend', 'animationcancel']) {
+        document.addEventListener(type, onLayoutChange, { capture: true, signal });
+    }
+    window.addEventListener('resize', onLayoutChange, { passive: true, signal });
     window.addEventListener('blur', dismissTooltip, { signal });
     window.addEventListener('pagehide', dismissTooltip, { signal });
-    window.visualViewport?.addEventListener('resize', onViewportChange, { passive: true, signal });
-    window.visualViewport?.addEventListener('scroll', onViewportChange, { passive: true, signal });
+    window.visualViewport?.addEventListener('resize', onLayoutChange, { passive: true, signal });
+    window.visualViewport?.addEventListener('scroll', onLayoutChange, { passive: true, signal });
 
     const api = {
         destroy() {

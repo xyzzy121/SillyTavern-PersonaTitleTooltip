@@ -342,6 +342,12 @@
         card.style.transform = 'translateY(-20px)';
         await wait(60);
         check('moving the card repositions the open tooltip', isOpen() && tooltip().getBoundingClientRect().top !== originalTop);
+        card.style.transition = 'transform 140ms linear';
+        card.style.transform = 'none';
+        await Promise.all(card.getAnimations().map(animation => animation.finished));
+        await wait(60);
+        check('the tooltip returns with the card after a transition', isOpen() && tooltip().getBoundingClientRect().top === originalTop);
+        card.style.transition = '';
         outside.dispatchEvent(new Event('scroll'));
         check('scrolling an unrelated panel keeps the tooltip visible', isOpen());
         card.dispatchEvent(new Event('scroll'));
@@ -388,6 +394,24 @@
         const hiddenRelease = pointer(target, 'pointerup', touch);
         check('a card hidden during a hold never opens a tooltip', !isOpen() && !hiddenRelease.defaultPrevented);
         card.style.display = '';
+
+        const dialog = document.createElement('dialog');
+        dynamic.textContent = 'Full title in a dialog';
+        dialog.append(dynamic);
+        document.body.append(dialog);
+        dialog.showModal();
+        pointer(dynamic, 'pointerover');
+        await wait(170);
+        const box = tooltip().getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        check('a modal dialog does not cover its tooltip', isOpen() && hit === tooltip());
+        dialog.close();
+        await wait(60);
+        dialog.remove();
+        check('closing a dialog releases the shared tooltip', !isOpen() && tooltip()?.parentElement === document.body);
+        pointer(target, 'pointerover');
+        await wait(170);
+        check('the tooltip works outside the dialog again', isOpen() && tooltip().textContent === target.textContent);
 
         onActivate();
         target = document.querySelector('#target');
