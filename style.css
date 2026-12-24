@@ -4,6 +4,8 @@
     --ait-arrow-x: 50%;
 
     position: fixed;
+    inset: auto;
+    margin: 0;
     z-index: 30000;
     box-sizing: border-box;
     width: max-content;

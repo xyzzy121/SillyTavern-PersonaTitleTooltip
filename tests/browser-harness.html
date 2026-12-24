@@ -499,6 +499,8 @@
         card.style.display = '';
 
         const dialog = document.createElement('dialog');
+        // Keep show() inside the viewport even when many test results precede it.
+        dialog.style.cssText = 'position: fixed; inset: 0; margin: auto; overflow: visible';
         dynamic.textContent = 'Full title in a dialog';
         dialog.append(dynamic);
         document.body.append(dialog);
@@ -508,8 +510,42 @@
         const box = tooltip().getBoundingClientRect();
         const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
         check('a modal dialog does not cover its tooltip', isOpen() && hit === tooltip());
+        const besideDialogTitle = () => {
+            const anchor = dynamic.getBoundingClientRect();
+            const tip = tooltip().getBoundingClientRect();
+            const center = tip.left + tip.width / 2;
+            const gap = Math.max(anchor.top - tip.bottom, tip.top - anchor.bottom);
+            return isOpen() && Math.abs(center - (anchor.left + anchor.width / 2)) <= 1
+                && Math.abs(gap - 10) <= 1 && document.elementFromPoint(center, tip.top + tip.height / 2) === tooltip();
+        };
+        // SillyTavern's opening animation temporarily applies a transform to the dialog.
+        dialog.style.transform = 'scaleY(1)';
+        await wait(60);
+        check('a transformed modal still positions the tooltip in viewport coordinates', besideDialogTitle());
+        dialog.close();
+        dialog.showModal();
+        await wait(60);
+        check('reopening a dialog keeps its tooltip above the backdrop', besideDialogTitle());
         dialog.close();
         await wait(60);
+        dialog.show();
+        pointer(dynamic, 'pointerover');
+        await wait(170);
+        check('a transformed non-modal dialog keeps the tooltip beside the title', besideDialogTitle());
+        dialog.close();
+        await wait(60);
+
+        // Exercise the fallback without changing any browser prototypes.
+        Object.defineProperty(tooltip(), 'showPopover', { configurable: true, value: undefined });
+        dialog.style.cssText += '; width: min(260px, 75vw); height: 180px; overflow: hidden; transform: scale(0.9)';
+        dynamic.style.margin = 'auto';
+        dialog.showModal();
+        pointer(dynamic, 'pointerover');
+        await wait(170);
+        check('a scaled dialog without native popovers keeps its tooltip inside the clipping area', besideDialogTitle());
+        dialog.close();
+        await wait(60);
+        delete tooltip().showPopover;
         dialog.remove();
         check('closing a dialog releases the shared tooltip', !isOpen() && tooltip()?.parentElement === document.body);
         pointer(target, 'pointerover');

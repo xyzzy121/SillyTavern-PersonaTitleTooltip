@@ -221,6 +221,7 @@ function createController() {
         activeMode = null;
         tooltipHovered = false;
         tooltip.hidden = true;
+        tooltip.removeAttribute('popover');
         tooltip.removeAttribute('data-placement');
         tooltip.removeAttribute('data-visible');
         tooltip.textContent = '';
@@ -253,6 +254,44 @@ function createController() {
         }
     }
 
+    function getPlacementArea() {
+        const view = window.visualViewport;
+        let viewportLeft = view?.offsetLeft ?? 0;
+        let viewportTop = view?.offsetTop ?? 0;
+        let viewportRight = viewportLeft + (view?.width ?? window.innerWidth);
+        let viewportBottom = viewportTop + (view?.height ?? window.innerHeight);
+        let originX = 0;
+        let originY = 0;
+        let scaleX = 1;
+        let scaleY = 1;
+        const dialog = tooltip.parentElement?.matches('dialog') ? tooltip.parentElement : null;
+        if (dialog) {
+            // Scripted animations don't dispatch CSS animationend events.
+            if (dialog.getAnimations?.().some(a => a.playState === 'running' && a.playbackRate !== 0
+                && a.effect?.getComputedTiming().endTime !== Infinity)) {
+                queuePosition();
+            }
+            // Without native popovers a transformed dialog can be the fixed
+            // containing block. Account for its origin, scale and clipping.
+            if (!tooltip.hasAttribute('popover') && tooltip.offsetParent === dialog) {
+                const box = dialog.getBoundingClientRect();
+                scaleX = box.width / dialog.offsetWidth || 1;
+                scaleY = box.height / dialog.offsetHeight || 1;
+                const left = box.left + dialog.clientLeft * scaleX;
+                const top = box.top + dialog.clientTop * scaleY;
+                originX = left - dialog.scrollLeft * scaleX;
+                originY = top - dialog.scrollTop * scaleY;
+                if (getComputedStyle(dialog).overflow !== 'visible') {
+                    viewportLeft = Math.max(viewportLeft, left);
+                    viewportTop = Math.max(viewportTop, top);
+                    viewportRight = Math.min(viewportRight, left + dialog.clientWidth * scaleX);
+                    viewportBottom = Math.min(viewportBottom, top + dialog.clientHeight * scaleY);
+                }
+            }
+        }
+        return { viewportLeft, viewportTop, viewportRight, viewportBottom, originX, originY, scaleX, scaleY };
+    }
+
     function positionTooltip() {
         positionFrame = null;
 
@@ -262,13 +301,9 @@ function createController() {
             return;
         }
 
-        const visualViewport = window.visualViewport;
-        const viewportLeft = visualViewport?.offsetLeft ?? 0;
-        const viewportTop = visualViewport?.offsetTop ?? 0;
-        const viewportWidth = visualViewport?.width ?? window.innerWidth;
-        const viewportHeight = visualViewport?.height ?? window.innerHeight;
-        const viewportRight = viewportLeft + viewportWidth;
-        const viewportBottom = viewportTop + viewportHeight;
+        const { viewportLeft, viewportTop, viewportRight, viewportBottom, originX, originY, scaleX, scaleY } = getPlacementArea();
+        const viewportWidth = viewportRight - viewportLeft;
+        const viewportHeight = viewportBottom - viewportTop;
         if (targetRect.right <= viewportLeft || targetRect.left >= viewportRight
             || targetRect.bottom <= viewportTop || targetRect.top >= viewportBottom) {
             hideOrRestoreFocus();
@@ -280,8 +315,9 @@ function createController() {
         // Keep one readable line when zoom leaves very little room on either side.
         const sideHeight = Math.max(spaceAbove, spaceBelow) - TARGET_GAP_PX - VIEWPORT_MARGIN_PX;
         const maxHeight = Math.max(1, viewportHeight - (VIEWPORT_MARGIN_PX * 2));
-        tooltip.style.maxWidth = `min(32rem, ${Math.max(1, viewportWidth - (VIEWPORT_MARGIN_PX * 2))}px)`;
-        tooltip.style.maxHeight = `min(${maxHeight}px, max(3em, ${sideHeight}px))`;
+        const maxWidth = Math.max(1, viewportWidth - (VIEWPORT_MARGIN_PX * 2));
+        tooltip.style.maxWidth = `min(32rem, ${maxWidth / scaleX}px)`;
+        tooltip.style.maxHeight = `min(${maxHeight / scaleY}px, max(3em, ${sideHeight / scaleY}px))`;
         const tooltipRect = tooltip.getBoundingClientRect();
 
         const centeredLeft = targetRect.left + (targetRect.width / 2) - (tooltipRect.width / 2);
@@ -308,10 +344,10 @@ function createController() {
         const arrowX = clamp(targetCenter, left + 12, left + tooltipRect.width - 12);
         const arrowY = placeAbove ? top + tooltipRect.height : top;
 
-        tooltip.style.left = `${Math.round(left)}px`;
-        tooltip.style.top = `${Math.round(top)}px`;
-        tooltip.style.setProperty('--ait-arrow-x', `${Math.round(arrowX)}px`);
-        tooltip.style.setProperty('--ait-arrow-y', `${Math.round(arrowY)}px`);
+        tooltip.style.left = `${Math.round((left - originX) / scaleX)}px`;
+        tooltip.style.top = `${Math.round((top - originY) / scaleY)}px`;
+        tooltip.style.setProperty('--ait-arrow-x', `${Math.round((arrowX - originX) / scaleX)}px`);
+        tooltip.style.setProperty('--ait-arrow-y', `${Math.round((arrowY - originY) / scaleY)}px`);
         tooltip.dataset.placement = placement;
         tooltip.dataset.visible = 'true';
     }
@@ -334,9 +370,20 @@ function createController() {
         resizeObserver?.disconnect();
 
         // A modal dialog makes the rest of the document inert, regardless of z-index.
-        const container = target.closest('dialog[open]') ?? document.body;
+        const container = target.closest(CSS.supports('selector(:modal)') ? 'dialog:modal' : 'dialog[open]') ?? document.body;
         if (tooltip.parentElement !== container) {
             container.append(tooltip);
+        }
+        // Transforms and filters on a dialog change the origin of fixed
+        // descendants. The browser's top layer keeps viewport coordinates
+        // while the tooltip stays inside the dialog for input and focus.
+        if (container !== document.body && typeof tooltip.showPopover === 'function') {
+            tooltip.popover = 'manual';
+            if (!tooltip.matches(':popover-open')) {
+                tooltip.showPopover();
+            }
+        } else {
+            tooltip.removeAttribute('popover');
         }
 
         // Watch the title and its path to the document, without observing
@@ -711,8 +758,12 @@ function createController() {
             setTooltipText(currentText);
         }
 
-        // Rebind when SillyTavern moves an existing card into a new list.
-        if (mutations.some(m => Array.from(m.removedNodes).some(node => node.contains(activeTarget)))) {
+        // Rebind after a move or a dialog reopen. A reopened modal puts
+        // its backdrop above any existing popovers.
+        const reopened = mutations.some(m => m.attributeName === 'open'
+            && m.target instanceof Element && m.target.matches('dialog[open]'));
+        if (reopened || mutations.some(m => Array.from(m.removedNodes).some(node => node.contains(activeTarget)))) {
+            tooltip.removeAttribute('popover');
             observeTarget(activeTarget);
         }
         queuePosition();
