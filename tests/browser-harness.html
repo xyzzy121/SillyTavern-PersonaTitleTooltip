@@ -95,8 +95,8 @@
             return event;
         }
 
-        function click(node) {
-            const event = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+        function click(node, detail = 1) {
+            const event = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail });
             node.dispatchEvent(event);
             return event;
         }
@@ -189,6 +189,44 @@
         click(target);
         check('movement cancels a pending long press', !isOpen());
         check('a cancelled long press does not suppress the click', cardClicks === 2);
+
+        const touch = { pointerType: 'touch', pointerId: 6 };
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        pointer(target, 'pointercancel', touch);
+        check('pointer cancellation closes a triggered tooltip', !isOpen());
+        pointer(target, 'pointerdown', touch);
+        pointer(target, 'pointerup', touch);
+        check('the first tap after pointer cancellation reaches the card', !click(target).defaultPrevented);
+
+        const pen = { pointerType: 'pen', pointerId: 7 };
+        pointer(target, 'pointerdown', pen);
+        await wait(610);
+        pointer(target, 'pointerup', pen);
+        check('a pen hold also pins the tooltip', isOpen());
+        // A browser may skip the compatibility click after a long press.
+        pointer(card, 'pointerdown', pen);
+        pointer(card, 'pointerup', pen);
+        check('a new press on the same card can select it', !click(card).defaultPrevented && !isOpen());
+
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        pointer(target, 'pointerup', touch);
+        check('click suppression ignores keyboard activation', !click(card, 0).defaultPrevented);
+        pointer(target, 'pointerdown', touch);
+        pointer(target, 'pointerup', touch);
+        check('tapping the pinned title dismisses it without selecting the card', !isOpen() && click(card).defaultPrevented);
+
+        const originalTitle = target.textContent;
+        pointer(target, 'pointerdown', touch);
+        target.textContent = '  ';
+        await wait(610);
+        const emptyRelease = pointer(target, 'pointerup', touch);
+        check('a title cleared during a hold does not consume the click', !isOpen() && !emptyRelease.defaultPrevented && !click(target).defaultPrevented);
+        pointer(target, 'pointerdown', touch);
+        check('holding an empty title leaves the context menu alone', !pointer(target, 'contextmenu', touch).defaultPrevented);
+        pointer(target, 'pointercancel', touch);
+        target.textContent = originalTitle;
 
         const dynamic = document.createElement('small');
         dynamic.id = 'dynamic-target';

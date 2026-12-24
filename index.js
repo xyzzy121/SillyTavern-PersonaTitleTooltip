@@ -425,45 +425,33 @@ function createController() {
         const target = getTarget(event.target);
         const isInsideTooltip = event.target instanceof Node && tooltip.contains(event.target);
         const isTouchLike = event.pointerType === 'touch' || event.pointerType === 'pen';
+        const isPrimaryPress = event.isPrimary && event.button === 0;
+        // Some browsers omit the compatibility click after a hold. Never
+        // apply its suppression to the user's next gesture on the same card.
+        if (isPrimaryPress) {
+            clearClickSuppression();
+        }
         if (isTouchLike) {
             clearHoverTimer();
         }
-
-        if (activeMode === MODE.LONG_PRESS && activeTarget) {
-            if (isInsideTooltip) {
-                cancelPress();
-                return;
-            }
-            if (target === activeTarget) {
-                hideTooltip();
-                cancelPress();
-                pressState = {
-                    pointerId: event.pointerId,
-                    target,
-                    startX: event.clientX,
-                    startY: event.clientY,
-                    timer: null,
-                    triggered: false,
-                    dismissOnly: true,
-                };
-                return;
-            }
-            hideTooltip();
-        }
-
-        if (isTouchLike && (activeMode === MODE.HOVER || activeMode === MODE.FOCUS)) {
-            hideTooltip();
-        }
-
-        if (!isTouchLike) {
-            return;
-        }
-        if (!event.isPrimary || event.button !== 0 || !target) {
+        if (isInsideTooltip) {
             cancelPress();
             return;
         }
 
+        const dismissOnly = activeMode === MODE.LONG_PRESS && target === activeTarget;
+        if (activeTarget && (activeMode === MODE.LONG_PRESS || isTouchLike)) {
+            hideTooltip();
+        }
+
+        if (!isTouchLike && !dismissOnly) {
+            return;
+        }
         cancelPress();
+        if (!isPrimaryPress || !target || !getFullText(target)) {
+            return;
+        }
+
         const state = {
             pointerId: event.pointerId,
             target,
@@ -471,20 +459,27 @@ function createController() {
             startY: event.clientY,
             timer: null,
             triggered: false,
-            dismissOnly: false,
+            dismissOnly,
         };
+        pressState = state;
+        if (dismissOnly) {
+            return;
+        }
 
         state.timer = window.setTimeout(() => {
-            if (pressState !== state || !target.isConnected) {
+            if (pressState !== state) {
                 return;
             }
 
             state.timer = null;
+            if (!target.isConnected || !target.matches(TARGET_SELECTOR) || !getFullText(target)) {
+                cancelPress();
+                return;
+            }
             state.triggered = true;
             suppressNextClick(target);
             showTooltip(target, MODE.LONG_PRESS);
         }, LONG_PRESS_DELAY_MS);
-        pressState = state;
     }
 
     /** @param {PointerEvent} event */
@@ -526,6 +521,7 @@ function createController() {
 
         const wasTriggered = pressState.triggered;
         cancelPress();
+        clearClickSuppression();
         if (wasTriggered && activeMode === MODE.LONG_PRESS) {
             hideTooltip();
         }
@@ -533,7 +529,8 @@ function createController() {
 
     /** @param {MouseEvent} event */
     function onClick(event) {
-        if (!suppressedClickTarget) {
+        // Keyboard activation has no pointer click count.
+        if (!suppressedClickTarget || event.detail === 0) {
             return;
         }
 
