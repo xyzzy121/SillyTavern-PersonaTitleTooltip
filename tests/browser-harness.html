@@ -320,6 +320,42 @@
         check('a lost release does not suppress the next mouse click',
             !nextRelease.defaultPrevented && !pointer(card, 'click').defaultPrevented);
 
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        pointer(tooltip(), 'pointerdown');
+        pointer(tooltip(), 'pointerup');
+        check('a mouse can interact with the tooltip during a touch hold', isOpen() && !pointer(tooltip(), 'click').defaultPrevented);
+        pointer(target, 'pointerup', touch);
+        check('using the mouse inside the tooltip preserves the held finger’s release',
+            pointer(card, 'click', touch).defaultPrevented);
+        escape();
+
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        pointer(target, 'pointerdown');
+        pointer(target, 'pointerup');
+        pointer(target, 'pointerup', touch);
+        check('dismissing a held title with a mouse consumes both releases',
+            !isOpen() && pointer(card, 'click').defaultPrevented && pointer(card, 'click', touch).defaultPrevented);
+
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        window.dispatchEvent(new Event('blur'));
+        pointer(target, 'pointerdown', { button: 2 });
+        check('an interrupted touch hold leaves the mouse context menu alone',
+            !pointer(target, 'contextmenu', { button: 2 }).defaultPrevented);
+        pointer(target, 'pointerup', { button: 2 });
+        pointer(target, 'pointerup', touch);
+        check('the interrupted finger release is still consumed', pointer(card, 'click', touch).defaultPrevented);
+
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        pointer(target, 'pointerup', touch);
+        pointer(card, 'pointerdown', pen);
+        pointer(card, 'pointerup', pen);
+        check('a pen tap reported as a MouseEvent does not inherit a touch hold', !click(card).defaultPrevented);
+        check('a delayed click with the original touch ID is still consumed', pointer(card, 'click', touch).defaultPrevented);
+
         const dynamic = document.createElement('small');
         dynamic.id = 'dynamic-target';
         dynamic.className = 'ch_additional_info';

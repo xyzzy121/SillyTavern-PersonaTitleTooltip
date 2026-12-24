@@ -135,10 +135,12 @@ function createController() {
      * @property {boolean} dismissOnly
      */
 
-    /** @type {PressState | null} */
-    let pressState = null;
-    /** @type {{ pointerId: number, scope: Element, until: number, timer: number } | null} */
-    let suppressedClick = null;
+    // Mouse, pen and touch can each have a primary pointer at the same time.
+    /** @type {Map<string, PressState>} */
+    const presses = new Map();
+    /** @type {Map<string, { pointerId: number, scope: Element, until: number, timer: number }>} */
+    const suppressedClicks = new Map();
+    let lastReleaseType = '';
 
     function clearHoverTimer() {
         if (hoverTimer !== null) {
@@ -173,32 +175,46 @@ function createController() {
         }
     }
 
-    function cancelPress() {
-        if (pressState && pressState.timer !== null) {
-            window.clearTimeout(pressState.timer);
+    /** @param {string} type */
+    function cancelPress(type) {
+        const press = presses.get(type);
+        if (press && press.timer !== null) {
+            window.clearTimeout(press.timer);
         }
-        pressState = null;
+        presses.delete(type);
+    }
+
+    /** @param {Node} [scroller] */
+    function cancelPendingPresses(scroller) {
+        for (const [type, press] of presses) {
+            if (press.timer !== null && (!scroller || scroller.contains(press.target))) {
+                cancelPress(type);
+            }
+        }
     }
 
     /**
      * @param {PressState} press
-     * @param {EventTarget | null} releasedOn
+     * @param {PointerEvent} event
      */
-    function suppressNextClick(press, releasedOn) {
-        clearClickSuppression();
-        const releaseScope = releasedOn instanceof Element ? releasedOn.closest(CLICK_SCOPE_SELECTOR) : null;
-        suppressedClick = {
+    function suppressNextClick(press, event) {
+        const type = event.pointerType;
+        clearClickSuppression(type);
+        const releaseScope = event.target instanceof Element ? event.target.closest(CLICK_SCOPE_SELECTOR) : null;
+        suppressedClicks.set(type, {
             pointerId: press.pointerId,
             scope: releaseScope ?? press.scope,
             until: performance.now() + CLICK_SUPPRESSION_MS,
-            timer: window.setTimeout(clearClickSuppression, CLICK_SUPPRESSION_MS),
-        };
+            timer: window.setTimeout(() => clearClickSuppression(type), CLICK_SUPPRESSION_MS),
+        });
     }
 
-    function clearClickSuppression() {
-        if (suppressedClick) {
-            window.clearTimeout(suppressedClick.timer);
-            suppressedClick = null;
+    /** @param {string} type */
+    function clearClickSuppression(type) {
+        const click = suppressedClicks.get(type);
+        if (click) {
+            window.clearTimeout(click.timer);
+            suppressedClicks.delete(type);
         }
     }
 
@@ -246,9 +262,7 @@ function createController() {
         clearHoverTimer();
         // Dismissing a tooltip while the finger is still down must not turn
         // the eventual release into a tap. Only cancel untriggered holds.
-        if (pressState && pressState.timer !== null) {
-            cancelPress();
-        }
+        cancelPendingPresses();
         if (activeTarget) {
             hideTooltip();
         }
@@ -565,23 +579,25 @@ function createController() {
     function onPointerDown(event) {
         const target = getTarget(event.target);
         const isInsideTooltip = event.target instanceof Node && tooltip.contains(event.target);
-        const isTouchLike = event.pointerType === 'touch' || event.pointerType === 'pen';
+        const type = event.pointerType;
+        const isTouchLike = type === 'touch' || type === 'pen';
         const isPrimaryPress = event.isPrimary && event.button === 0;
         // A window switch can lose the release. Never reuse the old hold
         // when this pointer starts another gesture.
-        if (pressState?.pointerId === event.pointerId) {
-            cancelPress();
+        if (event.isPrimary) {
+            cancelPress(type);
+            lastReleaseType = '';
         }
         // Some browsers omit the compatibility click after a hold. Never
         // apply its suppression to the user's next gesture on the same card.
         if (isPrimaryPress) {
-            clearClickSuppression();
+            clearClickSuppression(type);
         }
         if (isTouchLike) {
             clearHoverTimer();
         }
         if (isInsideTooltip) {
-            cancelPress();
+            cancelPendingPresses();
             return;
         }
 
@@ -593,7 +609,7 @@ function createController() {
         if (!isTouchLike && !dismissOnly) {
             return;
         }
-        cancelPress();
+        cancelPendingPresses();
         if (!isPrimaryPress || !target || !getFullText(target)) {
             return;
         }
@@ -609,20 +625,20 @@ function createController() {
             triggered: false,
             dismissOnly,
         };
-        pressState = state;
+        presses.set(type, state);
         if (dismissOnly) {
             return;
         }
 
         state.timer = window.setTimeout(() => {
-            if (pressState !== state) {
+            if (presses.get(type) !== state) {
                 return;
             }
 
             state.timer = null;
             clearHoverTimer();
             if (!showTooltip(target, MODE.LONG_PRESS)) {
-                cancelPress();
+                cancelPress(type);
                 return;
             }
             state.triggered = true;
@@ -631,28 +647,32 @@ function createController() {
 
     /** @param {PointerEvent} event */
     function onPointerMove(event) {
-        if (!pressState || event.pointerId !== pressState.pointerId || pressState.triggered) {
+        const press = presses.get(event.pointerType);
+        if (!press || event.pointerId !== press.pointerId || press.triggered) {
             return;
         }
 
-        const deltaX = event.clientX - pressState.startX;
-        const deltaY = event.clientY - pressState.startY;
+        const deltaX = event.clientX - press.startX;
+        const deltaY = event.clientY - press.startY;
         if (Math.hypot(deltaX, deltaY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
-            cancelPress();
+            cancelPress(event.pointerType);
         }
     }
 
     /** @param {PointerEvent} event */
     function onPointerUp(event) {
-        if (!pressState || event.pointerId !== pressState.pointerId) {
+        if (event.isPrimary) {
+            lastReleaseType = event.pointerType;
+        }
+        const press = presses.get(event.pointerType);
+        if (!press || event.pointerId !== press.pointerId) {
             return;
         }
 
-        const press = pressState;
-        cancelPress();
+        cancelPress(event.pointerType);
 
         if (press.triggered || press.dismissOnly) {
-            suppressNextClick(press, event.target);
+            suppressNextClick(press, event);
             if (event.cancelable) {
                 event.preventDefault();
             }
@@ -662,48 +682,54 @@ function createController() {
 
     /** @param {PointerEvent} event */
     function onPointerCancel(event) {
-        if (!pressState || event.pointerId !== pressState.pointerId) {
+        const press = presses.get(event.pointerType);
+        if (!press || event.pointerId !== press.pointerId) {
             return;
         }
 
-        const wasTriggered = pressState.triggered;
-        cancelPress();
-        clearClickSuppression();
-        if (wasTriggered && activeMode === MODE.LONG_PRESS) {
+        cancelPress(event.pointerType);
+        clearClickSuppression(event.pointerType);
+        if (press.triggered && activeMode === MODE.LONG_PRESS && activeTarget === press.target) {
             hideTooltip();
         }
     }
 
     /** @param {MouseEvent} event */
     function onClick(event) {
-        if (!suppressedClick) {
+        // A replacement card can receive the original pointer's click. Older
+        // MouseEvents can only be matched to the most recent primary release.
+        const pointer = event instanceof PointerEvent && event.pointerId > 0 && event.pointerType ? event : null;
+        const type = pointer?.pointerType ?? lastReleaseType;
+        const click = suppressedClicks.get(type);
+        if (!click) {
             return;
         }
-
-        if (performance.now() > suppressedClick.until) {
-            clearClickSuppression();
+        if (performance.now() > click.until) {
+            clearClickSuppression(type);
             return;
         }
-
-        // The browser can retarget a click to a replacement card. Match the
-        // pointer when available. Older MouseEvents only identify the card.
-        const fromPress = event instanceof PointerEvent && event.pointerId > 0 && event.pointerType
-            ? event.pointerId === suppressedClick.pointerId
-            : event.detail > 0 && event.target instanceof Node && suppressedClick.scope.contains(event.target);
+        const fromPress = pointer
+            ? pointer.pointerId === click.pointerId
+            : event.detail > 0 && event.target instanceof Node && click.scope.contains(event.target);
         if (fromPress) {
             if (event.cancelable) {
                 event.preventDefault();
             }
             event.stopImmediatePropagation();
-            clearClickSuppression();
+            clearClickSuppression(type);
         }
     }
 
     /** @param {MouseEvent} event */
     function onContextMenu(event) {
         const target = getTarget(event.target);
-        const isCurrentPress = Boolean(target && pressState?.target === target);
-        const isOpenLongPress = Boolean(target && activeMode === MODE.LONG_PRESS && activeTarget === target);
+        if (!target) {
+            return;
+        }
+        const isCurrentPress = event instanceof PointerEvent && event.pointerType
+            ? presses.get(event.pointerType)?.target === target
+            : Array.from(presses.values()).some(press => press.target === target && press.timer !== null);
+        const isOpenLongPress = activeMode === MODE.LONG_PRESS && activeTarget === target;
 
         if (isCurrentPress || isOpenLongPress) {
             event.preventDefault();
@@ -727,9 +753,7 @@ function createController() {
         if (hoverCandidate && scroller.contains(hoverCandidate)) {
             clearHoverTimer();
         }
-        if (pressState && pressState.timer !== null && scroller.contains(pressState.target)) {
-            cancelPress();
-        }
+        cancelPendingPresses(scroller);
         if (focusedTarget && scroller.contains(focusedTarget)) {
             focusedTarget = null;
         }
@@ -806,8 +830,8 @@ function createController() {
     const api = {
         destroy() {
             abortController.abort();
-            cancelPress();
-            clearClickSuppression();
+            presses.forEach((_, type) => cancelPress(type));
+            suppressedClicks.forEach((_, type) => clearClickSuppression(type));
             dismissTooltip();
             tooltip.remove();
 
