@@ -84,6 +84,7 @@
                 composed: true,
                 pointerId: options.pointerId ?? 1,
                 pointerType: options.pointerType ?? 'mouse',
+                detail: type === 'click' ? 1 : 0,
                 isPrimary: options.isPrimary ?? true,
                 button: options.button ?? 0,
                 buttons: options.buttons ?? (type === 'pointerup' ? 0 : 1),
@@ -250,6 +251,27 @@
         check('holding an empty title leaves the context menu alone', !pointer(target, 'contextmenu', touch).defaultPrevented);
         pointer(target, 'pointercancel', touch);
         target.textContent = originalTitle;
+
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        const replacement = target.cloneNode(true);
+        replacement.setAttribute('aria-describedby', 'existing-description');
+        target.replaceWith(replacement);
+        target = replacement;
+        await wait(30);
+        pointer(target, 'pointerup', touch);
+        check('a rebuilt title does not turn a hold into a card click', !isOpen() && click(card).defaultPrevented);
+
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        escape();
+        await wait(1050);
+        pointer(target, 'pointerup', touch);
+        check('a different pointer can still click', !pointer(card, 'click', pen).defaultPrevented);
+        check('release after Escape cannot activate a retargeted control', !isOpen() && pointer(outside, 'click', touch).defaultPrevented);
+        pointer(target, 'pointerdown', touch);
+        pointer(target, 'pointerup', touch);
+        check('a later tap on the same title still works', !pointer(target, 'click', touch).defaultPrevented);
 
         const dynamic = document.createElement('small');
         dynamic.id = 'dynamic-target';

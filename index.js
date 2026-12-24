@@ -127,6 +127,7 @@ function createController() {
      * @typedef {object} PressState
      * @property {number} pointerId
      * @property {HTMLElement} target
+     * @property {Element} scope
      * @property {number} startX
      * @property {number} startY
      * @property {number | null} timer
@@ -136,14 +137,8 @@ function createController() {
 
     /** @type {PressState | null} */
     let pressState = null;
-    /** @type {HTMLElement | null} */
-    let suppressedClickTarget = null;
-    /** @type {HTMLElement | null} */
-    let suppressedClickScope = null;
-    let suppressClickUntil = 0;
-    /** @type {number | null} */
-    let suppressionTimer = null;
-    let suppressionGeneration = 0;
+    /** @type {{ pointerId: number, scope: Element, until: number, timer: number } | null} */
+    let suppressedClick = null;
 
     function clearHoverTimer() {
         if (hoverTimer !== null) {
@@ -183,38 +178,32 @@ function createController() {
     }
 
     function cancelPress() {
-        if (pressState?.timer !== null && pressState?.timer !== undefined) {
+        if (pressState && pressState.timer !== null) {
             window.clearTimeout(pressState.timer);
         }
         pressState = null;
     }
 
-    /** @param {HTMLElement} target */
-    function suppressNextClick(target) {
-        if (suppressionTimer !== null) {
-            window.clearTimeout(suppressionTimer);
-        }
-
-        suppressedClickTarget = target;
-        suppressedClickScope = target.closest(CLICK_SCOPE_SELECTOR) ?? target;
-        suppressClickUntil = performance.now() + CLICK_SUPPRESSION_MS;
-        const generation = ++suppressionGeneration;
-        suppressionTimer = window.setTimeout(() => {
-            if (suppressionGeneration === generation) {
-                clearClickSuppression();
-            }
-        }, CLICK_SUPPRESSION_MS);
+    /**
+     * @param {PressState} press
+     * @param {EventTarget | null} releasedOn
+     */
+    function suppressNextClick(press, releasedOn) {
+        clearClickSuppression();
+        const releaseScope = releasedOn instanceof Element ? releasedOn.closest(CLICK_SCOPE_SELECTOR) : null;
+        suppressedClick = {
+            pointerId: press.pointerId,
+            scope: releaseScope ?? press.scope,
+            until: performance.now() + CLICK_SUPPRESSION_MS,
+            timer: window.setTimeout(clearClickSuppression, CLICK_SUPPRESSION_MS),
+        };
     }
 
     function clearClickSuppression() {
-        suppressionGeneration++;
-        if (suppressionTimer !== null) {
-            window.clearTimeout(suppressionTimer);
-            suppressionTimer = null;
+        if (suppressedClick) {
+            window.clearTimeout(suppressedClick.timer);
+            suppressedClick = null;
         }
-        suppressedClickTarget = null;
-        suppressedClickScope = null;
-        suppressClickUntil = 0;
     }
 
     function hideTooltip() {
@@ -247,10 +236,20 @@ function createController() {
     function dismissTooltip() {
         focusedTarget = null;
         clearHoverTimer();
-        cancelPress();
+        // Dismissing a tooltip while the finger is still down must not turn
+        // the eventual release into a tap. Only cancel untriggered holds.
+        if (pressState && pressState.timer !== null) {
+            cancelPress();
+        }
         if (activeTarget) {
             hideTooltip();
         }
+    }
+
+    function resetInteractions() {
+        cancelPress();
+        clearClickSuppression();
+        dismissTooltip();
     }
 
     function positionTooltip() {
@@ -539,6 +538,7 @@ function createController() {
         const state = {
             pointerId: event.pointerId,
             target,
+            scope: target.closest(CLICK_SCOPE_SELECTOR) ?? target,
             startX: event.clientX,
             startY: event.clientY,
             timer: null,
@@ -561,7 +561,6 @@ function createController() {
                 return;
             }
             state.triggered = true;
-            suppressNextClick(target);
         }, LONG_PRESS_DELAY_MS);
     }
 
@@ -584,11 +583,11 @@ function createController() {
             return;
         }
 
-        const { target, triggered, dismissOnly } = pressState;
+        const press = pressState;
         cancelPress();
 
-        if (triggered || dismissOnly) {
-            suppressNextClick(target);
+        if (press.triggered || press.dismissOnly) {
+            suppressNextClick(press, event.target);
             if (event.cancelable) {
                 event.preventDefault();
             }
@@ -612,21 +611,21 @@ function createController() {
 
     /** @param {MouseEvent} event */
     function onClick(event) {
-        // Keyboard activation has no pointer click count.
-        if (!suppressedClickTarget || event.detail === 0) {
+        if (!suppressedClick) {
             return;
         }
 
-        if (performance.now() > suppressClickUntil) {
+        if (performance.now() > suppressedClick.until) {
             clearClickSuppression();
             return;
         }
 
-        const clickNode = event.target instanceof Node ? event.target : null;
-        const isTargetClick = Boolean(clickNode && suppressedClickTarget.contains(clickNode));
-        const isScopedRetarget = Boolean(clickNode && suppressedClickScope?.contains(clickNode));
-
-        if (isTargetClick || isScopedRetarget) {
+        // The browser can retarget a click to a replacement card. Match the
+        // pointer when available. Older MouseEvents only identify the card.
+        const fromPress = event instanceof PointerEvent && event.pointerId > 0 && event.pointerType
+            ? event.pointerId === suppressedClick.pointerId
+            : event.detail > 0 && event.target instanceof Node && suppressedClick.scope.contains(event.target);
+        if (fromPress) {
             if (event.cancelable) {
                 event.preventDefault();
             }
@@ -663,7 +662,7 @@ function createController() {
         if (hoverCandidate && scroller.contains(hoverCandidate)) {
             clearHoverTimer();
         }
-        if (pressState && scroller.contains(pressState.target)) {
+        if (pressState && pressState.timer !== null && scroller.contains(pressState.target)) {
             cancelPress();
         }
         if (focusedTarget && scroller.contains(focusedTarget)) {
@@ -730,16 +729,15 @@ function createController() {
         document.addEventListener(type, onLayoutChange, { capture: true, signal });
     }
     window.addEventListener('resize', onLayoutChange, { passive: true, signal });
-    window.addEventListener('blur', dismissTooltip, { signal });
-    window.addEventListener('pagehide', dismissTooltip, { signal });
+    window.addEventListener('blur', resetInteractions, { signal });
+    window.addEventListener('pagehide', resetInteractions, { signal });
     window.visualViewport?.addEventListener('resize', onLayoutChange, { passive: true, signal });
     window.visualViewport?.addEventListener('scroll', onLayoutChange, { passive: true, signal });
 
     const api = {
         destroy() {
             abortController.abort();
-            dismissTooltip();
-            clearClickSuppression();
+            resetInteractions();
             tooltip.remove();
 
             if (registry[INSTANCE_KEY] === api) {
