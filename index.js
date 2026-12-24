@@ -246,12 +246,6 @@ function createController() {
         }
     }
 
-    function resetInteractions() {
-        cancelPress();
-        clearClickSuppression();
-        dismissTooltip();
-    }
-
     function positionTooltip() {
         positionFrame = null;
 
@@ -508,6 +502,11 @@ function createController() {
         const isInsideTooltip = event.target instanceof Node && tooltip.contains(event.target);
         const isTouchLike = event.pointerType === 'touch' || event.pointerType === 'pen';
         const isPrimaryPress = event.isPrimary && event.button === 0;
+        // A window switch can lose the release. Never reuse the old hold
+        // when this pointer starts another gesture.
+        if (pressState?.pointerId === event.pointerId) {
+            cancelPress();
+        }
         // Some browsers omit the compatibility click after a hold. Never
         // apply its suppression to the user's next gesture on the same card.
         if (isPrimaryPress) {
@@ -729,15 +728,17 @@ function createController() {
         document.addEventListener(type, onLayoutChange, { capture: true, signal });
     }
     window.addEventListener('resize', onLayoutChange, { passive: true, signal });
-    window.addEventListener('blur', resetInteractions, { signal });
-    window.addEventListener('pagehide', resetInteractions, { signal });
+    window.addEventListener('blur', dismissTooltip, { signal });
+    window.addEventListener('pagehide', dismissTooltip, { signal });
     window.visualViewport?.addEventListener('resize', onLayoutChange, { passive: true, signal });
     window.visualViewport?.addEventListener('scroll', onLayoutChange, { passive: true, signal });
 
     const api = {
         destroy() {
             abortController.abort();
-            resetInteractions();
+            cancelPress();
+            clearClickSuppression();
+            dismissTooltip();
             tooltip.remove();
 
             if (registry[INSTANCE_KEY] === api) {

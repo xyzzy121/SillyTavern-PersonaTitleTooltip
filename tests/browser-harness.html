@@ -273,6 +273,37 @@
         pointer(target, 'pointerup', touch);
         check('a later tap on the same title still works', !pointer(target, 'click', touch).defaultPrevented);
 
+        for (const type of ['blur', 'pagehide']) {
+            pointer(target, 'pointerdown', touch);
+            await wait(610);
+            const opened = isOpen();
+            window.dispatchEvent(new Event(type));
+            pointer(target, 'pointerup', touch);
+            check(`${type} dismisses a held title without selecting the card`,
+                opened && !isOpen() && pointer(card, 'click', touch).defaultPrevented);
+            pointer(target, 'pointerdown', touch);
+            pointer(target, 'pointerup', touch);
+            check(`the next tap after ${type} still works`, !pointer(card, 'click', touch).defaultPrevented);
+        }
+
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        pointer(target, 'pointerup', touch);
+        window.dispatchEvent(new Event('blur'));
+        check('blur between release and click preserves hold suppression', pointer(card, 'click', touch).defaultPrevented);
+
+        pointer(target, 'pointerdown', touch);
+        await wait(610);
+        pointer(target, 'pointerup', touch);
+        pointer(card, 'click', touch);
+        pointer(target, 'pointerdown');
+        window.dispatchEvent(new Event('blur'));
+        // The mouse was released outside the window while dismissing the pinned title.
+        pointer(card, 'pointerdown');
+        const nextRelease = pointer(card, 'pointerup');
+        check('a lost release does not suppress the next mouse click',
+            !nextRelease.defaultPrevented && !pointer(card, 'click').defaultPrevented);
+
         const dynamic = document.createElement('small');
         dynamic.id = 'dynamic-target';
         dynamic.className = 'ch_additional_info';
